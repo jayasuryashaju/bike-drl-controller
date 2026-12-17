@@ -36,7 +36,11 @@ struct Settings {
   // device
   char name[21];
   char pin[9];                  // app PIN required before changes are accepted
+  // ---- added in v1.1 (append only: older saved settings load with these = 0) ----
+  uint8_t flags;                // FLAG_* bits; 0 = defaults
 };
+
+#define FLAG_NO_GAMMA 0x01      // turn off colour/gamma correction
 
 extern Settings cfg;
 

@@ -21,6 +21,8 @@ bool authed();
 void setAuthed(bool a);
 uint16_t mtu();
 float connIntervalMs();
+void kick();               // disconnect the current central
+void loop(uint32_t now);   // housekeeping (idle-unauthenticated timeout)
 
 bool popCommand(String& out);
 void notifyEvent(const String& json);

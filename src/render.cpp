@@ -13,6 +13,7 @@
 #include <Adafruit_NeoPixel.h>
 #include <math.h>
 #include "settings.h"
+#include "ws_spi.h"
 
 namespace render {
 
@@ -27,13 +28,25 @@ static float cellState[CW];  // twinkle / fire memory
 static float cellRand[CW];   // per-cell randoms for startup sparkle
 static C px[MAXPX], pxPrev[MAXPX];
 
-static Adafruit_NeoPixel* stripA = nullptr;
-static Adafruit_NeoPixel* stripB = nullptr;
+// Strip A (chain, or outer strip) is driven by SPI+DMA: immune to BLE interrupts.
+// Strip B only exists when the inner strip has its own pin; it uses RMT.
+static WsSpi spiA;
+static Adafruit_NeoPixel* npA = nullptr;  // fallback if SPI can't start
+static Adafruit_NeoPixel* npB = nullptr;
 static bool chained = true;
+
+// output stage
+static uint16_t gam16[256];
+static int gamMode = -1;
+static float briCur = -1;
+static uint16_t lin[MAXPX * 3];
+static uint8_t dith[MAXPX * 3];
+static float cellsPerLed = 1;
 
 enum Phase { PH_STARTUP, PH_RUN };
 static Phase phase = PH_STARTUP;
-static uint32_t phaseStart = 0, lastMs = 0;
+static uint32_t phaseStart = 0, lastUs = 0;
+static uint32_t statUs = 0, statMaxUs = 0;
 static float ph = 0, fireAcc = 0;
 static uint32_t fadeStart = 0;
 static uint16_t fadeDur = 0;
@@ -67,6 +80,20 @@ static inline float tri(float x) {
   return x < 0.5f ? x * 2 : 2 - x * 2;
 }
 static inline float bump(float x, float c, float w) { return clamp01(1 - fabsf(x - c) / w); }
+static inline float sqr(float x) { return x * x; }
+// sin(2*pi*x) from a 64-entry table with linear interpolation (the C3 has no FPU)
+static float sinTab[65];
+static float sin01(float x) {
+  if (sinTab[16] == 0) for (int i = 0; i <= 64; i++) sinTab[i] = sinf(i * (2 * PI / 64));
+  x -= floorf(x);
+  float f = x * 64;
+  int i = (int)f;
+  return sinTab[i] + (sinTab[i + 1] - sinTab[i]) * (f - i);
+}
+static inline C mixi(C a, C b, int f) {  // integer blend, f = 0..256
+  return {(uint8_t)(a.r + ((((int)b.r - a.r) * f) >> 8)), (uint8_t)(a.g + ((((int)b.g - a.g) * f) >> 8)),
+          (uint8_t)(a.b + ((((int)b.b - a.b) * f) >> 8))};
+}
 static C hsv(float h, float s, float v) {
   h -= floorf(h);
   int i = (int)(h * 6);
@@ -121,13 +148,15 @@ static void effect(uint8_t m, float dt) {
   }
   if (m == M_TWINKLE) {
     float decay = expf(-dt * (1.5f + cfg.speed / 255.0f * 5));
-    float chance = (0.2f + k * 3.0f) * dt;
+    // a spark covers about one LED's worth of canvas so it shows at full strength
+    int span = max(1, (int)(cellsPerLed + 0.5f));
+    float chance = (0.2f + k * 3.0f) * dt / span;
     const C bg = scale(c2, 0.25f);
-    for (int i = 0; i < CW; i++) {
-      cellState[i] *= decay;
-      if (frand() < chance) cellState[i] = 1;
-      cv[i] = mix(bg, c1, cellState[i]);
-    }
+    for (int i = 0; i < CW; i++) cellState[i] *= decay;
+    for (int i = 0; i < CW; i++)
+      if (frand() < chance)
+        for (int j = i; j < min(CW, i + span); j++) cellState[j] = 1;
+    for (int i = 0; i < CW; i++) cv[i] = mix(bg, c1, cellState[i]);
     return;
   }
 
@@ -139,7 +168,7 @@ static void effect(uint8_t m, float dt) {
       case M_SOLID: c = c1; break;
       case M_GRADIENT: c = mix(c1, c2, x); break;
       case M_BREATHE: {
-        float v = 0.5f - 0.5f * cosf(ph * 2 * PI);
+        float v = 0.5f - 0.5f * sin01(ph + 0.25f);
         c = scale(c1, 0.05f + 0.95f * v * v);
         break;
       }
@@ -164,7 +193,7 @@ static void effect(uint8_t m, float dt) {
         float L = 0.12f + k * 0.6f;
         float head = fmodf(ph * 0.6f, 1.0f + L);
         float d = head - x;
-        float v = (d >= 0 && d < L) ? powf(1 - d / L, 2) : 0;
+        float v = (d >= 0 && d < L) ? sqr(1 - d / L) : 0;
         c = mix(scale(c2, 0.12f), c1, v);
         break;
       }
@@ -183,12 +212,12 @@ static void effect(uint8_t m, float dt) {
         break;
       }
       case M_WAVE: {
-        float v = 0.5f + 0.5f * sinf(2 * PI * (x * (0.5f + k * 3) - ph));
+        float v = 0.5f + 0.5f * sin01(x * (0.5f + k * 3) - ph);
         c = scale(c1, v * v);
         break;
       }
       case M_DUALWAVE: {
-        float v = 0.5f + 0.5f * sinf(2 * PI * (x * (0.5f + k * 3) - ph));
+        float v = 0.5f + 0.5f * sin01(x * (0.5f + k * 3) - ph);
         c = mix(c1, c2, v);
         break;
       }
@@ -213,7 +242,7 @@ static void startupFx(uint8_t id, float q) {
       case S_RISE:
       case S_DESCEND: {
         float xx = id == S_RISE ? x : 1 - x;
-        float f = (1 - powf(1 - clamp01(q / 0.65f), 2)) * 1.15f;
+        float f = (1 - sqr(1 - clamp01(q / 0.65f))) * 1.15f;
         float lit = clamp01((f - xx) / 0.12f);
         float front = q < 0.65f ? bump(xx, f, 0.08f) : 0;
         c = mix(scale(s, lit), W, front * 0.8f);
@@ -224,7 +253,7 @@ static void startupFx(uint8_t id, float q) {
         if (q < 0.55f) {
           float head = fmodf(q / 0.55f * 2, 1.0f) * 1.3f;
           float d = head - x;
-          float v = (d >= 0 && d < 0.3f) ? powf(1 - d / 0.3f, 2) : 0;
+          float v = (d >= 0 && d < 0.3f) ? sqr(1 - d / 0.3f) : 0;
           c = mix(scale(s, v), W, bump(d, 0, 0.04f));
         } else {
           float f = smooth(0.55f, 0.9f, q) * 1.12f;
@@ -280,9 +309,15 @@ static void startupFx(uint8_t id, float q) {
     cv[i] = c;
   }
   if (id == S_IGNITE) {
-    float level;
-    if (q < 0.7f) level = frand() < (0.12f + q * 0.9f) ? 0.3f + 0.7f * frand() : 0.03f;
-    else level = 0.6f + 0.4f * smooth(0.7f, 0.85f, q);
+    // flicker steps at ~30 Hz regardless of frame rate, like a real tube striking
+    static uint32_t nextStep = 0;
+    static float held = 0.03f;
+    uint32_t ms = millis();
+    if ((int32_t)(ms - nextStep) >= 0) {
+      nextStep = ms + 33;
+      held = frand() < (0.12f + q * 0.9f) ? 0.3f + 0.7f * frand() : 0.03f;
+    }
+    float level = q < 0.7f ? held : 0.6f + 0.4f * smooth(0.7f, 0.85f, q);
     C c = scale(s, level);
     if (q < 0.7f && level > 0.8f) c = addc(c, {0, 20, 60});  // cold-cathode blue tinge
     for (int i = 0; i < CW; i++) cv[i] = c;
@@ -290,26 +325,47 @@ static void startupFx(uint8_t id, float q) {
 }
 
 // ---------- mapping & output ----------
-static C sample(float p) {
-  float f = p * (CW - 1);
-  int a = (int)f;
-  if (a < 0) return cv[0];
-  if (a >= CW - 1) return cv[CW - 1];
-  return mix(cv[a], cv[a + 1], f - a);
-}
-
 // Logical pixel order: outer strip then inner strip, each from bottom-left to bottom-right.
-static void mapToPixels(bool mirror, bool rev) {
+// Each LED averages the canvas over the stretch it covers (4-tap box filter), so
+// fine detail glides smoothly between LEDs instead of shimmering or aliasing.
+// The 4 tap positions per LED only depend on the layout, so they are computed once
+// (fixed point, canvas cells * 256) and sampling each frame is pure integer maths.
+static uint16_t taps[MAXPX][4];
+static uint32_t tapKey = 0xFFFFFFFF;
+
+static void buildTaps(bool mirror, bool rev) {
+  uint32_t key = (mirror ? 1 : 0) | (rev ? 2 : 0) | (cfg.nOuter << 2) | (cfg.nInner << 10);
+  if (key == tapKey) return;
+  tapKey = key;
   const int n[2] = {cfg.nOuter, cfg.nInner};
   int off = 0;
   for (int s = 0; s < 2; s++) {
+    const float w = n[s] > 1 ? (mirror ? 2.0f : 1.0f) / (n[s] - 1) : 0;
+    if (s == 0) cellsPerLed = w * (CW - 1);
     for (int i = 0; i < n[s]; i++) {
       float t = n[s] > 1 ? i / (float)(n[s] - 1) : 0.5f;
       float p = mirror ? 1 - fabsf(2 * t - 1) : t;
       if (rev) p = 1 - p;
-      px[off + i] = sample(p);
+      for (int k = 0; k < 4; k++)
+        taps[off + i][k] = (uint16_t)(clamp01(p + w * ((k + 0.5f) * 0.25f - 0.5f)) * (CW - 1) * 256 + 0.5f);
     }
     off += n[s];
+  }
+}
+
+static void mapToPixels(bool mirror, bool rev) {
+  buildTaps(mirror, rev);
+  for (int i = 0, n = totalPx(); i < n; i++) {
+    uint16_t r = 0, g = 0, b = 0;
+    for (int k = 0; k < 4; k++) {
+      uint16_t pos = taps[i][k];
+      int a = pos >> 8;
+      C c = a >= CW - 1 ? cv[CW - 1] : mixi(cv[a], cv[a + 1], pos & 255);
+      r += c.r;
+      g += c.g;
+      b += c.b;
+    }
+    px[i] = {(uint8_t)((r + 2) >> 2), (uint8_t)((g + 2) >> 2), (uint8_t)((b + 2) >> 2)};
   }
 }
 
@@ -333,8 +389,19 @@ static neoPixelType orderType(uint8_t co) {
   return t[co < 6 ? co : 0] + NEO_KHZ800;
 }
 
+static void showAll() {
+  if (spiA.ok()) spiA.show();
+  else if (npA) npA->show();
+  if (npB) npB->show();
+}
+
 void rebuild() {
-  for (Adafruit_NeoPixel** s : {&stripA, &stripB}) {
+  // blank whatever is attached now, then release the old drivers
+  if (spiA.ok()) {
+    spiA.clear();
+    spiA.show();
+  }
+  for (Adafruit_NeoPixel** s : {&npA, &npB}) {
     if (*s) {
       (*s)->clear();
       (*s)->show();
@@ -342,53 +409,91 @@ void rebuild() {
       *s = nullptr;
     }
   }
+  spiA.end();
+
   chained = cfg.pinOuter == cfg.pinInner;
-  neoPixelType t = orderType(cfg.colorOrder);
-  if (chained) {
-    stripA = new Adafruit_NeoPixel(cfg.nOuter + cfg.nInner, cfg.pinOuter, t);
-  } else {
-    stripA = new Adafruit_NeoPixel(cfg.nOuter, cfg.pinOuter, t);
-    stripB = new Adafruit_NeoPixel(cfg.nInner, cfg.pinInner, t);
+  const int nA = chained ? cfg.nOuter + cfg.nInner : cfg.nOuter;
+  if (!spiA.begin(cfg.pinOuter, nA, cfg.colorOrder)) {
+    log_e("SPI LED driver failed, falling back to RMT");
+    npA = new Adafruit_NeoPixel(nA, cfg.pinOuter, orderType(cfg.colorOrder));
+    npA->begin();
+    npA->clear();
   }
-  stripA->begin();
-  stripA->clear();
-  stripA->show();
-  if (stripB) {
-    stripB->begin();
-    stripB->clear();
-    stripB->show();
+  if (!chained) {
+    npB = new Adafruit_NeoPixel(cfg.nInner, cfg.pinInner, orderType(cfg.colorOrder));
+    npB->begin();
+    npB->clear();
   }
+  showAll();
   memset(px, 0, sizeof(px));
   memset(pxPrev, 0, sizeof(pxPrev));
+  memset(dith, 0, sizeof(dith));
 }
 
-static void output() {
-  const int total = totalPx();
-  float b = cfg.bri / 255.0f;
-  if (cfg.maxmA > 0) {  // ~20 mA per channel at full, ~1 mA idle per LED
-    uint32_t sum = 0;
-    for (int i = 0; i < total; i++) sum += px[i].r + px[i].g + px[i].b;
-    float draw = sum / 255.0f * 20.0f * b;
-    float budget = max(50.0f, (float)cfg.maxmA - total);
-    if (draw > budget) b *= budget / draw;
+static inline void putPixel(int strip, int i, uint8_t r, uint8_t g, uint8_t b) {
+  if (strip == 0) {
+    if (spiA.ok()) spiA.set(i, r, g, b);
+    else if (npA) npA->setPixelColor(i, r, g, b);
+  } else if (npB) {
+    npB->setPixelColor(i, r, g, b);
   }
-  const uint16_t bi = (uint16_t)(b * 256);
+}
+
+// Output stage: gamma correction (16-bit) -> eased brightness -> current limit ->
+// temporal dithering back to 8 bits, so slow fades stay smooth even when dim.
+static void output(float dt) {
+  const int gOn = (cfg.flags & FLAG_NO_GAMMA) ? 0 : 1;
+  if (gOn != gamMode) {
+    for (int i = 0; i < 256; i++) gam16[i] = gOn ? (uint16_t)(powf(i / 255.0f, 2.2f) * 65535.0f + 0.5f) : i * 257;
+    gamMode = gOn;
+  }
+  const float target = cfg.bri / 255.0f;
+  if (briCur < 0) briCur = target;
+  briCur += (target - briCur) * min(1.0f, dt * 14.0f);  // ~70 ms ease on slider moves
+
+  const int total = totalPx(), nch = total * 3;
+  const uint32_t b16 = (uint32_t)(briCur * 65536.0f);
+  const uint8_t* src = (const uint8_t*)px;
+  uint32_t sum = 0;
+  for (int k = 0; k < nch; k++) {
+    uint32_t v = ((uint32_t)gam16[src[k]] * b16) >> 16;
+    lin[k] = (uint16_t)min<uint32_t>(v, 65535);
+    sum += lin[k];
+  }
+  if (cfg.maxmA > 0) {  // ~20 mA per channel at full, ~1 mA idle per LED
+    float draw = sum / 65535.0f * 20.0f;
+    float budget = max(50.0f, (float)cfg.maxmA - total);
+    if (draw > budget) {
+      uint32_t s16 = (uint32_t)(budget / draw * 65536.0f);
+      for (int k = 0; k < nch; k++) lin[k] = (uint16_t)(((uint32_t)lin[k] * s16) >> 16);
+    }
+  }
+  uint8_t out[MAXPX * 3];
+  for (int k = 0; k < nch; k++) {
+    uint32_t v = lin[k];
+    if (v < 256) {  // below one step: plain rounding, no dither (avoids visible shimmer)
+      out[k] = v >= 128;
+      dith[k] = 0;
+    } else {
+      v += dith[k];
+      out[k] = v > 65535 ? 255 : (uint8_t)(v >> 8);
+      dith[k] = v > 65535 ? 0 : (uint8_t)v;
+    }
+  }
+
   const int n[2] = {cfg.nOuter, cfg.nInner};
   const bool rv[2] = {cfg.revOuter, cfg.revInner};
   int off = 0;
   for (int s = 0; s < 2; s++) {
-    Adafruit_NeoPixel* strip = (chained || s == 0) ? stripA : stripB;
-    int base = 0;
+    int base = 0, strip = (chained || s == 0) ? 0 : 1;
     if (chained) base = cfg.outerFirst ? (s == 0 ? 0 : cfg.nOuter) : (s == 1 ? 0 : cfg.nInner);
     for (int i = 0; i < n[s]; i++) {
-      const C c = px[off + i];
-      int phys = rv[s] ? n[s] - 1 - i : i;
-      strip->setPixelColor(base + phys, (c.r * bi) >> 8, (c.g * bi) >> 8, (c.b * bi) >> 8);
+      const uint8_t* o = out + (off + i) * 3;
+      putPixel(strip, base + (rv[s] ? n[s] - 1 - i : i), o[0], o[1], o[2]);
     }
     off += n[s];
   }
-  stripA->show();
-  if (stripB) stripB->show();
+  showAll();
 }
 
 static void snapshot(uint16_t dur) {
@@ -401,7 +506,7 @@ static void snapshot(uint16_t dur) {
 void startBoot(uint32_t now) {
   phase = PH_STARTUP;
   phaseStart = now;
-  lastMs = now;
+  lastUs = micros();
   rs ^= esp_random();
   for (int i = 0; i < CW; i++) cellRand[i] = frand();
 }
@@ -427,9 +532,10 @@ void setOta(bool on, float progress) {
 }
 
 void frame(uint32_t now) {
-  float dt = (now - lastMs) / 1000.0f;
+  const uint32_t t0 = micros();
+  float dt = (t0 - lastUs) / 1e6f;  // microsecond timing -> even motion
   if (dt > 0.1f) dt = 0.1f;
-  lastMs = now;
+  lastUs = t0;
   ph += dt * (0.05f + cfg.speed / 255.0f * 2.0f);
   if (ph > 10000) ph -= 10000;
 
@@ -460,8 +566,8 @@ void frame(uint32_t now) {
     uint32_t e = now - fadeStart;
     if (e >= fadeDur) fadeDur = 0;
     else {
-      float f = e / (float)fadeDur;
-      for (int i = 0, n = totalPx(); i < n; i++) px[i] = mix(pxPrev[i], px[i], f);
+      int f = (int)(smooth(0, 1, e / (float)fadeDur) * 256);  // eased crossfade
+      for (int i = 0, n = totalPx(); i < n; i++) px[i] = mixi(pxPrev[i], px[i], f);
     }
   }
 
@@ -469,7 +575,17 @@ void frame(uint32_t now) {
     if ((int32_t)(now - testUntil) > 0) testOn = false;
     else testPattern();
   }
-  output();
+  output(dt);
+
+  statUs = micros() - t0;
+  if (statUs > statMaxUs) statMaxUs = statUs;
+}
+
+void stats(uint32_t& lastUsOut, uint32_t& maxUsOut, bool& dma) {
+  lastUsOut = statUs;
+  maxUsOut = statMaxUs;
+  dma = spiA.ok();
+  statMaxUs = 0;
 }
 
 const uint8_t* pixels() { return (const uint8_t*)px; }

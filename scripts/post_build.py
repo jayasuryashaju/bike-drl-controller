@@ -10,6 +10,8 @@ import shutil
 
 
 def publish_firmware(source, target, env):
+    if env["PIOENV"] != "esp32c3":  # only the release build is published
+        return
     proj = env.subst("$PROJECT_DIR")
     bin_path = str(target[0])
     with open(os.path.join(proj, "src", "version.h"), encoding="utf-8") as f:

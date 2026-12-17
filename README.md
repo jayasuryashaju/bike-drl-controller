@@ -5,6 +5,14 @@ Firmware for the headlight DRL: an outer strip of 35 LEDs and an inner strip of 
 ## How the two strips stay in sync
 Every effect draws onto one shared "canvas" that runs along the U shape (bottom-left → top → bottom-right). Each LED looks up its own position on that canvas, so the outer 35 and the inner 30 always show the same colour at the same spot. **Mirror** (on by default) folds the U at the top centre, so the left and right sides are exact mirror images and effects run from both bottom ends up to the top.
 
+## Glitch-free, smooth output
+- **LED data goes out through SPI + DMA**, not the interrupt-driven RMT driver. The whole frame is built in RAM and streamed by hardware, so Bluetooth activity can't corrupt bits (which used to show as stray green flecks on white). The serial `?` status shows `driver=spi-dma`. A second, separate inner-strip pin, if you use one, still goes through RMT, so the single chained wire is recommended.
+- **100 fps** with microsecond timing; a frame renders in under 2 ms.
+- **Anti-aliasing:** each LED averages the part of the effect it covers, so stripes, comets and sparks glide instead of shimmering.
+- **Gamma colour correction** with 16-bit maths and temporal dithering, for smooth fades even when dim. Switch it off under *Effect → Colour correction* for the older, brighter mid-tones.
+- Brightness changes ease in over about 70 ms, and effect changes crossfade.
+- If a phone or PC connects but doesn't enter the PIN within 45 s, it's disconnected, so a stray connection can't lock you out.
+
 ## Wiring (default)
 | What | Where |
 |---|---|
@@ -36,8 +44,11 @@ Settings save to the ESP32 automatically, 2 s after your last change. The power-
 ```
 pio run                      # build (also refreshes ui/firmware/)
 pio run -t upload            # flash over USB
-pio device monitor           # serial; type ? for a status line
+pio device monitor           # serial: ? = status line, k = disconnect the connected phone/PC
+pio run -e esp32c3_test -t upload   # bench build with a random BLE address (bypasses a PC's GATT cache)
 ```
+
+**Windows note:** Windows can keep a stale list of an unpaired BLE device's services. Chrome on that PC then connects but reports the DRL service as missing. Phones aren't affected. Turning Bluetooth off and on in Windows usually clears it; the `esp32c3_test` build gets around it for bench testing.
 
 ## BLE protocol (for reference)
 Service `6e0f0001-3c1b-4d2a-9b8e-2f5d1a7c4b00`, characteristics `…0002` state (read, JSON) · `…0003` command (write, JSON) · `…0004` events (notify/read) · `…0005` firmware chunks (write) · `…0006` live LED frame (notify).

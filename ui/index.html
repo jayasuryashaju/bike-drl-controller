@@ -177,6 +177,7 @@ fieldset:disabled .opt,fieldset:disabled .btn{opacity:.5}
     </div>
     <div class="tog"><span>Mirror left and right<small>Both sides move together from the bottom ends to the top centre</small></span><label class="sw-t"><input type="checkbox" id="mirror"><i></i></label></div>
     <div class="tog"><span>Reverse direction<small>Run effects top-down instead of bottom-up</small></span><label class="sw-t"><input type="checkbox" id="rev"><i></i></label></div>
+    <div class="tog"><span>Colour correction<small>Gamma-corrected colours and silky fades. Turn off for the older, brighter mid-tones</small></span><label class="sw-t"><input type="checkbox" id="gc"><i></i></label></div>
   </section>
 
   <section class="panel" id="tab-colours" hidden>
@@ -280,7 +281,7 @@ const SW=['#ffffff','#fff1d6','#8fdcff','#00c8ff','#1f6bff','#7a3cff','#ff2fa0',
 const PINS=[0,1,2,3,4,5,6,7,8,10,20,21];
 const TABS=[['effect','Effect'],['colours','Colours'],['startup','Startup'],['setup','Setup'],['update','Update']];
 
-let S={mode:0,startup:1,bri:200,speed:110,int:128,ss:128,c1:'#ffffff',c2:'#00a0ff',c3:'#ff2a00',sc:'#ffffff',mirror:true,rev:false,maxmA:2500,no:35,ni:30,po:4,pi:4,of:true,ro:false,ri:false,co:0,name:'DRL-Headlight',v:''};
+let S={mode:0,startup:1,bri:200,speed:110,int:128,ss:128,c1:'#ffffff',c2:'#00a0ff',c3:'#ff2a00',sc:'#ffffff',mirror:true,rev:false,gc:true,maxmA:2500,no:35,ni:30,po:4,pi:4,of:true,ro:false,ri:false,co:0,name:'DRL-Headlight',v:''};
 let dev=null,ch={},connected=false,authed=false,slot='c1',latest=null,latestBin=null,otaBusy=false,otaCancel=false,otaFail=null,reconnecting=false;
 let frame=null;
 
@@ -411,7 +412,7 @@ function syncUI(){
   for(const k of ['bri','speed','int','ss']){const el=$(k);if(document.activeElement!==el)el.value=S[k];el.style.setProperty('--p',(S[k]/255*100)+'%')}
   $('briO').value=Math.round(S.bri/255*100)+'%';$('speedO').value=S.speed;$('intO').value=S.int;$('ssO').value=S.ss;
   $('sc').value=S.sc;$('mirror').checked=!!S.mirror;$('rev').checked=!!S.rev;
-  for(const k of ['of','ro','ri'])$(k).checked=!!S[k];
+  for(const k of ['of','ro','ri','gc'])$(k).checked=!!S[k];
   for(const k of ['no','ni','maxmA','po','pi','co','name'])if(document.activeElement!==$(k))$(k).value=S[k];
   $('devName').textContent=connected?S.name:'Your headlight DRL';
   $('devSub').textContent=`${S.no} outer + ${S.ni} inner LEDs on GPIO ${S.po}${S.pi!==S.po?' / '+S.pi:''}, synced on one canvas.`+(connected?'':' Connect over Bluetooth to control it.');
@@ -422,7 +423,7 @@ function syncUI(){
 function bindInputs(){
   for(const k of ['bri','speed','int','ss'])$(k).oninput=e=>set(k,+e.target.value);
   $('sc').oninput=e=>set('sc',e.target.value);
-  for(const k of ['mirror','rev','of','ro','ri'])$(k).onchange=e=>set(k,e.target.checked);
+  for(const k of ['mirror','rev','of','ro','ri','gc'])$(k).onchange=e=>set(k,e.target.checked);
   for(const k of ['po','pi','co'])$(k).onchange=e=>set(k,+e.target.value);
   for(const k of ['no','ni','maxmA'])$(k).onchange=e=>{const v=+e.target.value;if(v>=(k==='maxmA'?0:1))set(k,v)};
   $('connect').onclick=connect;

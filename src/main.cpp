@@ -9,10 +9,10 @@
 #include "version.h"
 
 static const int STATUS_LED = 8;  // on-board blue LED, active low
-static const uint32_t FRAME_MS = 16;     // ~60 fps LED refresh
+static const uint32_t FRAME_US = 10000;  // 100 fps LED refresh
 static const uint32_t PREVIEW_MS = 90;   // ~11 fps live preview to the UI
 
-static uint32_t lastFrame = 0, lastPreview = 0, rebootAt = 0;
+static uint32_t nextFrameUs = 0, lastPreview = 0, rebootAt = 0;
 
 static bool statusLedFree() { return cfg.pinOuter != STATUS_LED && cfg.pinInner != STATUS_LED; }
 
@@ -162,8 +162,10 @@ void loop() {
   }
   if (blelink::otaActive()) render::setOta(true, blelink::otaWritten() / (float)max<uint32_t>(1, blelink::otaSize()));
 
-  if (now - lastFrame >= FRAME_MS) {
-    lastFrame = now;
+  uint32_t us = micros();
+  if ((int32_t)(us - nextFrameUs) >= 0) {
+    // fixed cadence; if we ever fall behind, resync instead of bursting
+    nextFrameUs = (int32_t)(us - nextFrameUs) > (int32_t)FRAME_US ? us + FRAME_US : nextFrameUs + FRAME_US;
     render::frame(now);
   }
 
@@ -174,15 +176,27 @@ void loop() {
 
   settings::loop(now);
 
-  // Serial debug: send '?' to get a status line
+  blelink::loop(now);
+
+  // Serial debug: '?' = status line, 'k' = disconnect the connected phone/PC
   while (Serial.available()) {
-    if (Serial.read() == '?')
+    int ch = Serial.read();
+    if (ch == 'k') {
+      blelink::kick();
+      Serial.println("[drl] disconnected central");
+    }
+    if (ch == '?') {
+      uint32_t ru, rmax;
+      bool dma;
+      render::stats(ru, rmax, dma);
       Serial.printf(
           "[drl] v%s up=%lus ble=%s itvl=%.1fms mtu=%u auth=%d mode=%u startup=%u bri=%u leds=%u+%u pin=%u/%u "
-          "heap=%u\n",
+          "driver=%s frame=%luus max=%luus heap=%u\n",
           FW_VERSION, (unsigned long)(now / 1000), blelink::connected() ? "connected" : "advertising",
-          blelink::connIntervalMs(), blelink::mtu(), blelink::authed(), cfg.mode, cfg.startup, cfg.bri, cfg.nOuter, cfg.nInner, cfg.pinOuter,
-                    cfg.pinInner, (unsigned)ESP.getFreeHeap());
+          blelink::connIntervalMs(), blelink::mtu(), blelink::authed(), cfg.mode, cfg.startup, cfg.bri, cfg.nOuter,
+          cfg.nInner, cfg.pinOuter, cfg.pinInner, dma ? "spi-dma" : "rmt", (unsigned long)ru, (unsigned long)rmax,
+          (unsigned)ESP.getFreeHeap());
+    }
   }
 
   if (statusLedFree()) digitalWrite(STATUS_LED, blelink::connected() ? LOW : HIGH);

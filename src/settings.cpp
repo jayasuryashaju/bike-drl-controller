@@ -6,7 +6,10 @@ Settings cfg;
 
 namespace settings {
 
-static const uint32_t MAGIC = 0xD21E0001u ^ (uint32_t)sizeof(Settings);
+// A blob is valid when its magic == MAGIC_BASE ^ its own length. New fields are only
+// ever appended, so a shorter blob from older firmware loads on top of the defaults.
+static const uint32_t MAGIC_BASE = 0xD21E0001u;
+static const uint32_t MAGIC = MAGIC_BASE ^ (uint32_t)sizeof(Settings);
 static bool dirty = false;
 static uint32_t dirtyAt = 0;
 
@@ -46,14 +49,17 @@ bool validPin(int g) {
 void load() {
   Preferences p;
   p.begin("drl", true);
+  defaults();
   size_t n = p.getBytesLength("cfg");
-  bool ok = false;
-  if (n == sizeof(Settings)) {
-    p.getBytes("cfg", &cfg, sizeof(cfg));
-    ok = cfg.magic == MAGIC;
+  if (n >= sizeof(uint32_t) && n <= sizeof(Settings)) {
+    Settings tmp = cfg;  // defaults underneath any fields the old blob lacks
+    p.getBytes("cfg", &tmp, n);
+    if (tmp.magic == (MAGIC_BASE ^ (uint32_t)n)) {
+      cfg = tmp;
+      cfg.magic = MAGIC;
+    }
   }
   p.end();
-  if (!ok) defaults();
   cfg.name[sizeof(cfg.name) - 1] = 0;
   cfg.pin[sizeof(cfg.pin) - 1] = 0;
 }
@@ -133,6 +139,14 @@ ApplyResult apply(JsonObjectConst in) {
   r.any |= setBool(in, "mirror", cfg.mirror);
   r.any |= setBool(in, "rev", cfg.reverseDir);
   r.any |= setNum(in, "maxmA", cfg.maxmA, 0, 10000);
+  if (!in["gc"].isNull()) {
+    bool gc = in["gc"].as<bool>() || in["gc"].as<int>() != 0;
+    uint8_t f = gc ? (cfg.flags & ~FLAG_NO_GAMMA) : (cfg.flags | FLAG_NO_GAMMA);
+    if (f != cfg.flags) {
+      cfg.flags = f;
+      r.any = true;
+    }
+  }
 
   r.layout |= setNum(in, "no", cfg.nOuter, 1, MAX_LEDS_PER_STRIP);
   r.layout |= setNum(in, "ni", cfg.nInner, 1, MAX_LEDS_PER_STRIP);
@@ -176,6 +190,7 @@ String toJson(bool authed) {
   d["mirror"] = cfg.mirror;
   d["rev"] = cfg.reverseDir;
   d["maxmA"] = cfg.maxmA;
+  d["gc"] = !(cfg.flags & FLAG_NO_GAMMA);
   d["no"] = cfg.nOuter;
   d["ni"] = cfg.nInner;
   d["po"] = cfg.pinOuter;

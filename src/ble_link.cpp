@@ -9,6 +9,7 @@ static NimBLECharacteristic *chState, *chCmd, *chEvt, *chOta, *chFrame;
 static QueueHandle_t cmdQ;
 
 static volatile bool isConn = false, isAuthed = false;
+static volatile uint32_t connSince = 0;
 static volatile uint16_t peerMtu = 23;
 
 static volatile bool otaOn = false, otaErr = false;
@@ -19,6 +20,7 @@ class SrvCB : public NimBLEServerCallbacks {
   void onConnect(NimBLEServer* s, ble_gap_conn_desc* d) override {
     isConn = true;
     isAuthed = false;
+    connSince = millis();
     peerMtu = s->getPeerMTU(d->conn_handle);
     // 251-byte radio packets (Data Length Extension) + 7.5–15 ms interval:
     // keeps the UI snappy and makes firmware updates ~10x faster
@@ -71,6 +73,11 @@ class OtaCB : public NimBLECharacteristicCallbacks {
 void begin(const char* name) {
   cmdQ = xQueueCreate(16, sizeof(char*));
   NimBLEDevice::init(name);
+#ifdef DRL_TEST_RANDOM_ADDR
+  // Test builds only: appear as a brand-new device so a PC's GATT cache can't interfere.
+  ble_addr_t a;
+  if (ble_hs_id_gen_rnd(0, &a) == 0 && ble_hs_id_set_rnd(a.val) == 0) NimBLEDevice::setOwnAddrType(BLE_OWN_ADDR_RANDOM);
+#endif
   NimBLEDevice::setPower(ESP_PWR_LVL_P9);
   NimBLEDevice::setMTU(517);
 
@@ -98,6 +105,19 @@ bool connected() { return isConn; }
 bool authed() { return isAuthed; }
 void setAuthed(bool a) { isAuthed = a; }
 uint16_t mtu() { return peerMtu; }
+
+void kick() {
+  for (uint16_t h : srv->getPeerDevices()) srv->disconnect(h);
+}
+
+void loop(uint32_t now) {
+  // Only one phone can be connected. Drop anyone who doesn't unlock within 45 s,
+  // so a stray or stale connection can't lock the owner out.
+  if (isConn && !isAuthed && now - connSince > 45000) {
+    connSince = now;
+    kick();
+  }
+}
 
 float connIntervalMs() {
   if (!isConn || srv->getConnectedCount() == 0) return 0;
