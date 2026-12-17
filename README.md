@@ -22,6 +22,8 @@ Every effect draws onto one shared "canvas" that runs along the U shape (bottom-
 
 At full white, 65 LEDs can draw about 3.9 A. The firmware caps them at 2.5 A by default; change that under **Setup → Current limit**. A 470–1000 µF capacitor across the LED 5 V/GND helps on a bike's noisy power.
 
+The standard wiring is one continuous strip: seen from the front, the outer LEDs run from bottom-right to bottom-left, then the inner LEDs continue from bottom-left back to bottom-right (**Outer strip reversed** on, **Inner strip reversed** off).
+
 If the strips are on two separate data pins, set the inner pin under **Setup**. Use **Run wiring test** to check direction: each strip's first LED should be white at the bottom-left. If it isn't, flip that strip's "reversed" switch.
 
 ## Using the control app
