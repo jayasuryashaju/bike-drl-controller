@@ -24,11 +24,11 @@ At full white, 65 LEDs can draw about 3.9 A. The firmware caps them at 2.5 A by 
 
 If the strips are on two separate data pins, set the inner pin under **Setup**. Use **Run wiring test** to check direction: each strip's first LED should be white at the bottom-left. If it isn't, flip that strip's "reversed" switch.
 
-## Using the control page
-1. Open **https://jayasuryashaju.github.io/bike-drl-controller/** in **Chrome** (Android, Windows, macOS) or **Edge**. On iPhone, use the **Bluefy** browser. On Android, use Chrome's menu → *Add to Home screen* to get an app icon.
-   - Offline on the laptop instead: `python -m http.server 8765 --directory ui`, then open http://localhost:8765. Web Bluetooth only runs on HTTPS or localhost, not from a plain file.
-2. Tap **Connect** and pick **DRL-Headlight**. The default PIN is **1234**; change it under **Setup**.
-3. **Effect** tab: 24 running effects with speed and size. **Colours**: 3 colour slots. **Startup**: 19 power-on sequences, with their colour and speed. **Quick looks**: one-tap presets.
+## Using the control app
+1. Open **https://drl-control.onrender.com** in **Chrome** (Android, Windows, macOS) or **Edge**. On iPhone, use the **Bluefy** browser. Tap **Install** (or the browser menu → *Install app*) to get a full-screen app with its own icon.
+   - The app's source is a separate repo: [drl-control-app](https://github.com/jayasuryashaju/drl-control-app). The old address, https://jayasuryashaju.github.io/bike-drl-controller/, forwards there.
+2. Tap **Connect** and pick **DRL-Headlight**. The default PIN is **1234**; change it under **Device**.
+3. **Effects** tab: 24 running effects with speed and size. **Colours**: 3 colour slots. **Power-on**: 19 power-on sequences, with their colour and speed. **Ride**: brightness and one-tap quick looks.
    - Effects: Solid, Gradient, Breathe, Colour cycle, Hue cycle, Rainbow, Wipe, Comet, Scanner, Chase, Twinkle, Fire, Wave, Dual wave, Pulse, Meteor, Aurora, Plasma, Heartbeat, Bounce, Glitter, Candle, Stacker, Colour flow.
    - Startups: None, Rise, Descend, Comet fill, Rainbow fill, Scanner, Heartbeat, Sparkle, Sequential, Ignite, Power charge, Converge, Deep breath, Sweep, Glitch, Hyperspace, Stack, Laser, Shockwave.
    - The page only lists what the connected firmware supports, so an older controller never shows options it can't play.
@@ -37,11 +37,11 @@ Settings save to the ESP32 automatically, 2 s after your last change. The power-
 
 ## Firmware updates over Bluetooth
 - `ui/firmware/` always holds the latest build plus a `manifest.json`, written automatically on every `pio run`.
-- When the page is hosted with that folder, it compares versions on connect. If the controller is older, it shows **Install update**: one tap and it installs over BLE in about 70 s. The DRL shows a blue progress bar while it installs.
-- You can also pick any `.bin` under **Update → Choose .bin file**.
+- The app reads `ui/firmware/manifest.json` straight from this repo on GitHub and compares versions on connect. If the controller is older, it shows **Install update**: one tap and it installs over BLE in about 70 s. The DRL shows a blue progress bar while it installs.
+- You can also pick any `.bin` under **Device → Choose .bin**.
 - The image is checked before the ESP32 switches to it. If a transfer fails or is cancelled, the old firmware keeps running.
 
-**To release a new version:** bump `FW_VERSION` in `src/version.h` → `pio run` → commit and push. GitHub Actions redeploys the page within a minute or two, and every phone that connects will then offer the update.
+**To release a new version:** bump `FW_VERSION` in `src/version.h` → `pio run` → commit and push. Within about 5 minutes every phone that connects will offer the update.
 
 ## Build / flash by USB
 ```
