@@ -33,9 +33,12 @@ static void defaults() {
   cfg.nInner = 30;
   cfg.pinOuter = 4;
   cfg.pinInner = 4;    // chained on the same data wire
+  // one continuous strip: outer runs bottom-left -> bottom-right, then the
+  // inner continues from bottom-right back to bottom-left
   cfg.outerFirst = true;
   cfg.revOuter = false;
-  cfg.revInner = false;
+  cfg.revInner = true;
+  cfg.layoutVer = 1;
   cfg.colorOrder = 0;  // GRB = WS2812B
   strlcpy(cfg.name, "DRL-Headlight", sizeof(cfg.name));
   strlcpy(cfg.pin, "1234", sizeof(cfg.pin));
@@ -62,6 +65,15 @@ void load() {
   p.end();
   cfg.name[sizeof(cfg.name) - 1] = 0;
   cfg.pin[sizeof(cfg.pin) - 1] = 0;
+
+  // Before v1.2.1 the default assumed the inner strip starts bottom-left. The
+  // headlight is one continuous strip whose inner part runs bottom-right ->
+  // bottom-left, so fix settings that still hold the old default wiring.
+  if (n > 0 && (n <= offsetof(Settings, layoutVer) || cfg.layoutVer == 0)) {
+    if (cfg.pinOuter == cfg.pinInner && cfg.outerFirst && !cfg.revOuter && !cfg.revInner) cfg.revInner = true;
+    cfg.layoutVer = 1;
+    save();
+  }
 }
 
 void save() {

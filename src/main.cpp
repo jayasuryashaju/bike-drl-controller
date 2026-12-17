@@ -130,6 +130,22 @@ static void handleCommand(const String& raw) {
   }
 }
 
+// USB serial settings: a line like {"set":{"ri":true}}. A cable means physical
+// access to the controller, so this needs no PIN.
+static void serialSet(const String& line) {
+  JsonDocument d;
+  if (deserializeJson(d, line) || !d["set"].is<JsonObject>()) {
+    Serial.println("[drl] usage: {\"set\":{\"ri\":true}}");
+    return;
+  }
+  settings::ApplyResult r = settings::apply(d["set"].as<JsonObjectConst>());
+  if (r.layout) render::rebuild();
+  if (r.mode) render::modeChanged();
+  publishState();
+  settings::save();
+  Serial.printf("[drl] saved %s\n", settings::toJson(false).c_str());
+}
+
 void setup() {
   Serial.begin(115200);
   Serial.setTxTimeoutMs(0);  // never block when no USB host is attached (on the bike)
@@ -178,9 +194,20 @@ void loop() {
 
   blelink::loop(now);
 
-  // Serial debug: '?' = status line, 'k' = disconnect the connected phone/PC
+  // Serial: '?' = status line, 'k' = disconnect the phone/PC, 'c' = canvas dump,
+  // a line starting with '{' = settings (see serialSet)
+  static String serLine;
   while (Serial.available()) {
     int ch = Serial.read();
+    if (serLine.length() || ch == '{') {
+      if (ch == '\n' || ch == '\r') {
+        serialSet(serLine);
+        serLine = "";
+      } else if (serLine.length() < 512) {
+        serLine += (char)ch;
+      }
+      continue;
+    }
     if (ch == 'c') render::dumpCanvas();
     if (ch == 'k') {
       blelink::kick();

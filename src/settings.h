@@ -44,6 +44,8 @@ struct Settings {
   char pin[9];                  // app PIN required before changes are accepted
   // ---- added in v1.1 (append only: older saved settings load with these = 0) ----
   uint8_t flags;                // FLAG_* bits; 0 = defaults
+  // ---- added in v1.2.1 ----
+  uint8_t layoutVer;            // 0 = saved before v1.2.1 (inner-strip direction default was wrong)
 };
 
 #define FLAG_NO_GAMMA 0x01      // turn off colour/gamma correction
