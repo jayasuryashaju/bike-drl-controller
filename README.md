@@ -1,0 +1,44 @@
+# Bike DRL controller — ESP32-C3 Super Mini + WS2812B
+
+Firmware for the headlight DRL: an outer strip of 35 LEDs and an inner strip of 30 LEDs, kept in sync. You control it from a web page over Bluetooth LE, and firmware updates also install over Bluetooth.
+
+## How the two strips stay in sync
+Every effect draws onto one shared "canvas" that runs along the U shape (bottom-left → top → bottom-right). Each LED looks up its own position on that canvas, so the outer 35 and the inner 30 always show the same colour at the same spot. **Mirror** (on by default) folds the U at the top centre, so the left and right sides are exact mirror images and effects run from both bottom ends up to the top.
+
+## Wiring (default)
+| What | Where |
+|---|---|
+| LED data (both strips chained: outer first, then inner) | GPIO 4 (through a 330 Ω resistor if you have one) |
+| LED 5 V / GND | A 5 V buck converter off the bike's 12 V, rated 3 A or more |
+| ESP32-C3 | 5 V pin from the same buck; common GND with the LEDs |
+
+At full white, 65 LEDs can draw about 3.9 A. The firmware caps them at 2.5 A by default; change that under **Setup → Current limit**. A 470–1000 µF capacitor across the LED 5 V/GND helps on a bike's noisy power.
+
+If the strips are on two separate data pins, set the inner pin under **Setup**. Use **Run wiring test** to check direction: each strip's first LED should be white at the bottom-left. If it isn't, flip that strip's "reversed" switch.
+
+## Using the control page
+1. Open **https://jayasuryashaju.github.io/bike-drl-controller/** in **Chrome** (Android, Windows, macOS) or **Edge**. On iPhone, use the **Bluefy** browser. On Android, use Chrome's menu → *Add to Home screen* to get an app icon.
+   - Offline on the laptop instead: `python -m http.server 8765 --directory ui`, then open http://localhost:8765. Web Bluetooth only runs on HTTPS or localhost, not from a plain file.
+2. Tap **Connect** and pick **DRL-Headlight**. The default PIN is **1234**; change it under **Setup**.
+3. **Effect** tab: 14 running effects with speed and size. **Colours**: 3 colour slots. **Startup**: 10 power-on sequences, with their colour and speed. **Quick looks**: one-tap presets.
+
+Settings save to the ESP32 automatically, 2 s after your last change. The power-on sequence plays every time the board powers up, then fades into the running effect.
+
+## Firmware updates over Bluetooth
+- `ui/firmware/` always holds the latest build plus a `manifest.json`, written automatically on every `pio run`.
+- When the page is hosted with that folder, it compares versions on connect. If the controller is older, it shows **Install update**: one tap and it installs over BLE in about 70 s. The DRL shows a blue progress bar while it installs.
+- You can also pick any `.bin` under **Update → Choose .bin file**.
+- The image is checked before the ESP32 switches to it. If a transfer fails or is cancelled, the old firmware keeps running.
+
+**To release a new version:** bump `FW_VERSION` in `src/version.h` → `pio run` → commit and push. GitHub Actions redeploys the page within a minute or two, and every phone that connects will then offer the update.
+
+## Build / flash by USB
+```
+pio run                      # build (also refreshes ui/firmware/)
+pio run -t upload            # flash over USB
+pio device monitor           # serial; type ? for a status line
+```
+
+## BLE protocol (for reference)
+Service `6e0f0001-3c1b-4d2a-9b8e-2f5d1a7c4b00`, characteristics `…0002` state (read, JSON) · `…0003` command (write, JSON) · `…0004` events (notify/read) · `…0005` firmware chunks (write) · `…0006` live LED frame (notify).
+Commands: `{"auth":"1234"}`, `{"set":{"mode":5,"c1":"#ff0000",...}}`, `{"cmd":"play"|"test"|"save"|"reboot"|"factory"}`, `{"ota":"begin","size":N}` → chunks → `{"ota":"end"}`.

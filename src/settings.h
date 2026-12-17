@@ -1,0 +1,56 @@
+#pragma once
+#include <Arduino.h>
+#include <ArduinoJson.h>
+
+#define MAX_LEDS_PER_STRIP 150
+
+// Running (main) effects
+enum Mode : uint8_t {
+  M_SOLID, M_GRADIENT, M_BREATHE, M_COLORCYCLE, M_HUECYCLE, M_RAINBOW, M_WIPE,
+  M_COMET, M_SCANNER, M_THEATER, M_TWINKLE, M_FIRE, M_WAVE, M_DUALWAVE,
+  M_COUNT
+};
+
+// Power-on sequences
+enum Startup : uint8_t {
+  S_NONE, S_RISE, S_DESCEND, S_COMETFILL, S_RAINBOWFILL, S_SCANNER,
+  S_HEARTBEAT, S_SPARKLE, S_SEQUENTIAL, S_IGNITE,
+  S_COUNT
+};
+
+struct Settings {
+  uint32_t magic;
+  // look
+  uint8_t mode, startup;
+  uint8_t bri, speed, intensity, startupSpeed;
+  uint32_t c1, c2, c3, sc;      // 0xRRGGBB; sc = startup colour
+  bool mirror;                  // left/right symmetric around the top centre
+  bool reverseDir;              // run effects the other way
+  uint16_t maxmA;               // current budget for the LEDs (0 = no limit)
+  // layout
+  uint8_t nOuter, nInner;
+  uint8_t pinOuter, pinInner;   // same pin = both strips chained on one wire
+  bool outerFirst;              // when chained: outer strip is first on the wire
+  bool revOuter, revInner;      // strip wired from bottom-right instead of bottom-left
+  uint8_t colorOrder;           // 0 GRB, 1 RGB, 2 BRG, 3 RBG, 4 GBR, 5 BGR
+  // device
+  char name[21];
+  char pin[9];                  // app PIN required before changes are accepted
+};
+
+extern Settings cfg;
+
+namespace settings {
+void load();
+void save();
+void factoryReset();
+void markDirty();
+void loop(uint32_t now);  // debounced save
+
+struct ApplyResult {
+  bool any = false, mode = false, layout = false, name = false, pin = false;
+};
+ApplyResult apply(JsonObjectConst in);
+String toJson(bool authed);
+bool validPin(int gpio);
+}  // namespace settings
