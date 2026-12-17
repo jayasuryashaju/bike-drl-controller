@@ -368,6 +368,42 @@ static void effect(uint8_t m, float dt) {
         c = mix(cs[a], cs[(a + 1) % 3], smooth(0, 1, t - a));
         break;
       }
+
+      // ---- split effects: canvas is unmirrored, x = 0 bottom-left .. 0.5 top .. 1 bottom-right ----
+      case M_SPLIT: {  // left colour 1, right colour 2; size = softness of the join at the top
+        float w = 0.004f + k * 0.2f;
+        c = mix(c1, c2, smooth(0.5f - w, 0.5f + w, x));
+        break;
+      }
+      case M_SPLITBREATHE: {  // the sides breathe in turn
+        float v = 0.5f - 0.5f * sin01(ph * 0.5f + 0.25f), u = x < 0.5f ? v : 1 - v;
+        c = scale(x < 0.5f ? c1 : c2, 0.04f + 0.96f * u * u);
+        break;
+      }
+      case M_ALTFLASH: {  // double flash on the left, then on the right; size = dim glow between flashes
+        float t = ph * 0.7f - floorf(ph * 0.7f), q = x < 0.5f ? t : t - 0.5f;
+        if (q < 0) q += 1;
+        bool on = q < 0.07f || (q >= 0.13f && q < 0.2f);
+        c = scale(x < 0.5f ? c1 : c2, on ? 1.0f : k * 0.25f);
+        break;
+      }
+      case M_SPLITCOMET: {  // a comet climbs each side in its colour; size = tail length
+        float s = x < 0.5f ? x * 2 : (1 - x) * 2, head = fmodf(ph * 0.6f, 1.35f), d = head - s;
+        float v = d < 0 ? (d > -0.03f ? 1 + d / 0.03f : 0) : clamp01(1 - d / (0.08f + k * 0.7f));
+        c = mix(scale(x < 0.5f ? c1 : c2, v * v), W, d >= 0 && d < 0.025f ? 0.5f : 0);
+        break;
+      }
+      case M_SPLITWAVE: {  // waves run up each side in its colour; size = wave length
+        float s = x < 0.5f ? x * 2 : (1 - x) * 2;
+        float v = 0.5f + 0.5f * sin01(s * (0.6f + (1 - k) * 2.4f) - ph * 0.5f);
+        c = scale(x < 0.5f ? c1 : c2, 0.06f + 0.94f * v * v);
+        break;
+      }
+      case M_SWAP: {  // the two sides trade colours, back and forth
+        float f = smooth(0.15f, 0.85f, 0.5f - 0.5f * sin01(ph * 0.25f));
+        c = x < 0.5f ? mix(c1, c2, f) : mix(c2, c1, f);
+        break;
+      }
     }
     cv[i] = c;
   }
@@ -388,6 +424,8 @@ static uint32_t startupDuration() {
 
 // "Sweep" runs across the whole U (left -> right); every other startup is mirrored.
 static bool startupMirrored(uint8_t id) { return id != S_SWEEP; }
+// split effects give each side its own colour, so they never fold the U
+static bool modeSplit(uint8_t m) { return m >= M_SPLIT && m < M_COUNT; }
 
 static void startupFx(uint8_t id, float q) {
   const C s = rgb(cfg.sc), W = {255, 255, 255}, K = {0, 0, 0};
@@ -826,7 +864,8 @@ void frame(uint32_t now) {
     }
     if (phase == PH_RUN) {
       effect(cfg.mode, dt);
-      mapToPixels(cfg.mirror, cfg.reverseDir);
+      if (modeSplit(cfg.mode)) mapToPixels(false, false);
+      else mapToPixels(cfg.mirror, cfg.reverseDir);
     }
   }
 

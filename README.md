@@ -30,8 +30,9 @@ If the strips are on two separate data pins, set the inner pin under **Setup**. 
 1. Open **https://drl-control.onrender.com** in **Chrome** (Android, Windows, macOS) or **Edge**. On iPhone, use the **Bluefy** browser. Tap **Install** (or the browser menu → *Install app*) to get a full-screen app with its own icon.
    - The app's source is a separate repo: [drl-control-app](https://github.com/jayasuryashaju/drl-control-app). The old address, https://jayasuryashaju.github.io/bike-drl-controller/, forwards there.
 2. Tap **Connect** and pick **DRL-Headlight**. The default PIN is **1234**; change it under **Device**.
-3. **Effects** tab: 24 running effects with speed and size. **Colours**: 3 colour slots. **Power-on**: 19 power-on sequences, with their colour and speed. **Ride**: brightness and one-tap quick looks.
+3. **Effects** tab: 30 running effects with speed and size. **Colours**: 3 colour slots. **Power-on**: 19 power-on sequences, with their colour and speed. **Ride**: brightness and one-tap quick looks.
    - Effects: Solid, Gradient, Breathe, Colour cycle, Hue cycle, Rainbow, Wipe, Comet, Scanner, Chase, Twinkle, Fire, Wave, Dual wave, Pulse, Meteor, Aurora, Plasma, Heartbeat, Bounce, Glitter, Candle, Stacker, Colour flow.
+   - Left and right (each side its own colour: colour 1 left, colour 2 right, as seen from the front): Split, Split breathe, Alternate flash, Split comet, Split wave, Colour swap.
    - Startups: None, Rise, Descend, Comet fill, Rainbow fill, Scanner, Heartbeat, Sparkle, Sequential, Ignite, Power charge, Converge, Deep breath, Sweep, Glitch, Hyperspace, Stack, Laser, Shockwave.
    - The page only lists what the connected firmware supports, so an older controller never shows options it can't play.
 

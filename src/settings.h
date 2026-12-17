@@ -11,6 +11,9 @@ enum Mode : uint8_t {
   // v1.2 (append only: saved indices must keep their meaning)
   M_PULSE, M_METEOR, M_AURORA, M_PLASMA, M_HEARTBEAT, M_BOUNCE, M_GLITTER,
   M_CANDLE, M_STACKER, M_PALETTE,
+  // v1.3: split effects - the left side (as seen from the front) uses colour 1,
+  // the right side colour 2. They always render unmirrored.
+  M_SPLIT, M_SPLITBREATHE, M_ALTFLASH, M_SPLITCOMET, M_SPLITWAVE, M_SWAP,
   M_COUNT
 };
 
