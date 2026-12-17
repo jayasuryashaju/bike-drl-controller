@@ -87,6 +87,7 @@ static float sin01(float x) {
   if (sinTab[16] == 0) for (int i = 0; i <= 64; i++) sinTab[i] = sinf(i * (2 * PI / 64));
   x -= floorf(x);
   float f = x * 64;
+  if (f >= 64) f = 0;  // float rounding can give exactly 1.0
   int i = (int)f;
   return sinTab[i] + (sinTab[i + 1] - sinTab[i]) * (f - i);
 }
@@ -127,9 +128,106 @@ static inline float xAt(int i) { return i / (float)(CW - 1); }
 static int totalPx() { return cfg.nOuter + cfg.nInner; }
 
 // ---------- running effects ----------
+// state for the stateful effects (reset whenever the effect changes)
+static float cellState2[CW];
+static float candleCtl[9], candleTgt[9];
+static float meteorPrev = 0;
+static float stLevel = 0, stBlock = 1.2f, stVel = 0, stHold = 0, stFlash = 0;
+static bool stDrain = false;
+
+static void resetEffectState() {
+  memset(cellState, 0, sizeof(cellState));
+  memset(cellState2, 0, sizeof(cellState2));
+  for (int j = 0; j < 9; j++) candleCtl[j] = candleTgt[j] = 1;
+  meteorPrev = 0;
+  stLevel = stVel = stHold = stFlash = 0;
+  stBlock = 1.2f;
+  stDrain = false;
+}
+
 static void effect(uint8_t m, float dt) {
-  const C c1 = rgb(cfg.c1), c2 = rgb(cfg.c2), c3 = rgb(cfg.c3);
+  const C c1 = rgb(cfg.c1), c2 = rgb(cfg.c2), c3 = rgb(cfg.c3), W = {255, 255, 255}, K = {0, 0, 0};
   const float k = cfg.intensity / 255.0f;
+  static uint8_t lastMode = 255;
+  if (m != lastMode) {
+    lastMode = m;
+    resetEffectState();
+  }
+
+  if (m == M_METEOR) {  // meteors rise up both sides, leaving a crackling trail
+    float head = fmodf(ph * 0.5f, 1.5f);
+    float d = expf(-dt * (2.0f + (1 - k) * 10.0f));
+    for (int i = 0; i < CW; i++)
+      if (frand() < 0.55f) cellState[i] *= d;  // random decay = sparkly trail
+    float a = head < meteorPrev ? 0 : meteorPrev;  // fill the gap since last frame
+    for (int i = 0; i < CW; i++) {
+      float x = xAt(i);
+      if (x >= a - 0.015f && x <= head + 0.015f) cellState[i] = 1;
+    }
+    meteorPrev = head;
+    for (int i = 0; i < CW; i++) cv[i] = mix(scale(c1, cellState[i]), W, bump(xAt(i), head, 0.03f) * 0.6f);
+    return;
+  }
+  if (m == M_GLITTER) {  // steady colour with white glints
+    float decay = expf(-dt * (4 + cfg.speed / 255.0f * 14));
+    int span = max(1, (int)(cellsPerLed + 0.5f));
+    float chance = (0.5f + k * 6.0f) * dt / span;
+    for (int i = 0; i < CW; i++) cellState[i] *= decay;
+    for (int i = 0; i < CW; i++)
+      if (frand() < chance)
+        for (int j = i; j < min(CW, i + span); j++) cellState[j] = 1;
+    const C base = scale(c1, 0.7f);
+    for (int i = 0; i < CW; i++) cv[i] = mix(base, W, cellState[i]);
+    return;
+  }
+  if (m == M_CANDLE) {  // soft, organic flicker; size = flicker depth
+    float depth = 0.15f + 0.6f * k, rate = 3 + cfg.speed / 255.0f * 14;
+    for (int j = 0; j < 9; j++) {
+      if (frand() < dt * rate) candleTgt[j] = 1 - depth * frand();
+      candleCtl[j] += (candleTgt[j] - candleCtl[j]) * min(1.0f, dt * rate * 1.5f);
+    }
+    for (int i = 0; i < CW; i++) {
+      float f = xAt(i) * 8;
+      int j = min(7, (int)f);
+      cv[i] = scale(c1, candleCtl[j] + (candleCtl[j + 1] - candleCtl[j]) * (f - j));
+    }
+    return;
+  }
+  if (m == M_STACKER) {  // blocks (colour 2) drop and stack up (colour 1), then drain
+    const float blk = 0.08f + k * 0.12f, vel = 0.3f + cfg.speed / 255.0f * 2.2f;
+    stFlash = max(0.0f, stFlash - dt * 5);
+    if (stDrain) {
+      stLevel -= dt * vel * 0.8f;
+      if (stLevel <= 0) {
+        stLevel = 0;
+        stDrain = false;
+        stBlock = 1 + blk;
+        stVel = 0;
+      }
+    } else if (stHold > 0) {
+      stHold -= dt;
+      if (stHold <= 0) stDrain = true;
+    } else {
+      stVel += dt * vel * 3;  // gravity
+      stBlock -= dt * (vel * 0.3f + stVel);
+      if (stBlock - blk <= stLevel) {
+        stLevel = min(1.0f, stLevel + blk);
+        stBlock = 1 + blk;
+        stVel = 0;
+        stFlash = 1;
+        if (stLevel >= 0.999f) stHold = 0.8f;
+      }
+    }
+    const bool falling = !stDrain && stHold <= 0;
+    for (int i = 0; i < CW; i++) {
+      float x = xAt(i);
+      C c = K;
+      if (x < stLevel) c = mix(c1, W, stFlash * clamp01((x - (stLevel - blk)) / blk) * 0.7f);
+      if (falling && x >= stBlock - blk && x < stBlock) c = c2;
+      cv[i] = c;
+    }
+    return;
+  }
 
   if (m == M_FIRE) {  // classic heat simulation, rising from the bottom
     fireAcc += dt * (15 + cfg.speed / 255.0f * 60);
@@ -160,7 +258,10 @@ static void effect(uint8_t m, float dt) {
     return;
   }
 
-  for (int i = 0; i < CW; i++) {
+  // Aurora and Plasma are smooth but costly without an FPU: compute every other
+  // cell and blend the rest (invisible at this LED density, halves the cost).
+  const int step = (m == M_AURORA || m == M_PLASMA) ? 2 : 1;
+  for (int i = 0; i < CW; i += step) {
     const float x = xAt(i);
     C c;
     switch (m) {
@@ -221,20 +322,88 @@ static void effect(uint8_t m, float dt) {
         c = mix(c1, c2, v);
         break;
       }
+      case M_PULSE: {  // separate pulses travelling upward; size = spacing
+        float P = 0.25f + (1 - k) * 0.75f;
+        float u = ph * 0.6f - x / P;
+        u -= floorf(u);
+        c = mix(scale(c2, 0.1f), c1, sqr(clamp01(1 - u * 4)));
+        break;
+      }
+      case M_AURORA: {  // slow drifting blend of colours 1-2-3; size = curtain width
+        float f = 0.35f + (1 - k) * 0.9f;
+        float a = sin01(x * 1.1f * f + ph * 0.11f) + sin01(x * 2.3f * f - ph * 0.17f + 0.3f) +
+                  sin01(x * 0.7f * f + ph * 0.07f + 0.6f);
+        float t = (a + 3) / 3;  // 0..2 across the palette
+        C pal = t < 1 ? mix(c1, c2, smooth(0, 1, t)) : mix(c2, c3, smooth(1, 2, t));
+        c = scale(pal, 0.35f + 0.65f * (0.5f + 0.5f * sin01(x * 1.7f * f - ph * 0.09f + 0.2f)));
+        break;
+      }
+      case M_PLASMA: {  // size = blob size
+        float f = 0.4f + (1 - k) * 1.2f;
+        float h = (sin01(x * f + ph * 0.2f) + sin01(x * 0.5f * f - ph * 0.13f + 0.25f)) * 0.14f + ph * 0.03f;
+        c = hsv(h, 1, 1);
+        break;
+      }
+      case M_HEARTBEAT: {  // lub-dub, starting at the top and spreading down
+        float t = ph * 0.5f - (1 - x) * 0.06f;
+        t -= floorf(t);
+        float env = max(bump(t, 0.06f, 0.05f), 0.6f * bump(t, 0.2f, 0.05f));
+        c = scale(c1, 0.1f + 0.9f * env);
+        break;
+      }
+      case M_BOUNCE: {  // two balls bouncing off the bottom under gravity
+        float w = 0.03f + k * 0.08f;
+        float u1 = ph * 0.45f, u2 = ph * 0.45f * 0.77f + 0.4f;
+        u1 -= floorf(u1);
+        u2 -= floorf(u2);
+        float h1 = 4 * u1 * (1 - u1) * 0.95f, h2 = 4 * u2 * (1 - u2) * 0.75f;
+        c = addc(scale(c1, bump(x, h1, w)), scale(c2, bump(x, h2, w)));
+        break;
+      }
+      case M_PALETTE: {  // colours 1 -> 2 -> 3 flowing along the strips
+        const C cs[3] = {c1, c2, c3};
+        float t = x * (0.5f + k) - ph * 0.25f;
+        t = (t - floorf(t)) * 3;
+        int a = min(2, (int)t);
+        c = mix(cs[a], cs[(a + 1) % 3], smooth(0, 1, t - a));
+        break;
+      }
     }
     cv[i] = c;
+  }
+  if (step == 2) {
+    for (int i = 1; i < CW - 1; i += 2) cv[i] = mixi(cv[i - 1], cv[i + 1], 128);
+    cv[CW - 1] = cv[CW - 2];
   }
 }
 
 // ---------- startup sequences ----------
 static uint32_t startupDuration() {
-  static const uint16_t base[S_COUNT] = {600, 2200, 2200, 3200, 3000, 3000, 2600, 2500, 2800, 2400};
+  static const uint16_t base[S_COUNT] = {600,  2200, 2200, 3200, 3000, 3000, 2600, 2500, 2800, 2400,
+                                         3200, 2200, 3600, 2400, 2600, 2800, 3000, 3000, 2600};
+  static_assert(sizeof(base) / sizeof(base[0]) == S_COUNT, "one duration per startup");
   float f = 2.0f - 1.5f * (cfg.startupSpeed / 255.0f);  // 0.5x .. 2x
   return (uint32_t)(base[cfg.startup < S_COUNT ? cfg.startup : 0] * f);
 }
 
+// "Sweep" runs across the whole U (left -> right); every other startup is mirrored.
+static bool startupMirrored(uint8_t id) { return id != S_SWEEP; }
+
 static void startupFx(uint8_t id, float q) {
   const C s = rgb(cfg.sc), W = {255, 255, 255}, K = {0, 0, 0};
+
+  // Glitch: 8 segments re-roll their state every 45 ms and lock in one by one
+  static uint8_t glState[8];
+  static float glHue[8];
+  static uint32_t glNext = 0;
+  if (id == S_GLITCH && (int32_t)(millis() - glNext) >= 0) {
+    glNext = millis() + 45;
+    for (int j = 0; j < 8; j++) {
+      glState[j] = xr() % 4;  // 0 off, 1 colour, 2 white, 3 random hue
+      glHue[j] = frand();
+    }
+  }
+
   for (int i = 0; i < CW; i++) {
     const float x = xAt(i);
     C c = K;
@@ -300,6 +469,105 @@ static void startupFx(uint8_t id, float q) {
         else if (q < 0.8f) n = (int)((q - 0.45f) / 0.35f * steps) + 1;
         else n = steps;
         c = x < n / (float)steps + 0.001f ? s : K;
+        break;
+      }
+      case S_CHARGE: {  // three charging surges with a glowing edge, then a flash
+        if (q < 0.75f) {
+          float s3 = q / 0.75f * 3;
+          float level = (floorf(s3) + smooth(0, 0.35f, s3 - floorf(s3))) / 3;
+          float lit = clamp01((level * 1.05f - x) / 0.06f);
+          c = scale(s, lit * (0.45f + 0.25f * (0.5f + 0.5f * sin01(q * 6))));
+          c = mix(c, W, bump(x, level, 0.04f) * 0.9f);
+        } else {
+          c = mix(s, W, bump(q, 0.8f, 0.06f));
+        }
+        break;
+      }
+      case S_CONVERGE: {  // fronts from the bottom ends and the top meet halfway
+        float f = smooth(0, 0.6f, q) * 0.56f;
+        float lit = max(clamp01((f - x) / 0.06f), clamp01((x - (1 - f)) / 0.06f));
+        float edge = q < 0.6f ? max(bump(x, f, 0.04f), bump(x, 1 - f, 0.04f)) : 0;
+        c = mix(mix(scale(s, lit), W, edge * 0.85f), W, bump(q, 0.63f, 0.06f) * 0.9f);
+        break;
+      }
+      case S_DEEPBREATH: {  // two slow, deep breaths, then settle on
+        float b = 0.5f - 0.5f * sin01(q / 0.35f + 0.25f);  // 0 -> 1 -> 0, twice
+        c = scale(s, q < 0.7f ? 0.85f * b * b : smooth(0.7f, 0.95f, q));
+        break;
+      }
+      case S_SWEEP: {  // fills left -> right across the whole U, glint sweeps back
+        float f = (1 - sqr(1 - clamp01(q / 0.6f))) * 1.1f;
+        c = mix(scale(s, clamp01((f - x) / 0.08f)), W, q < 0.6f ? bump(x, f, 0.05f) * 0.85f : 0);
+        if (q > 0.62f && q < 0.92f) c = mix(c, W, bump(x, 1.1f - (q - 0.62f) / 0.3f * 1.2f, 0.06f) * 0.8f);
+        break;
+      }
+      case S_GLITCH: {  // digital noise that locks into place segment by segment
+        int seg = min(7, (int)(x * 8));
+        bool locked = q > 0.65f || cellRand[seg * 8] < q / 0.65f;
+        if (locked) {
+          c = (q > 0.74f && q < 0.77f && (seg & 1)) ? K : s;  // one last stutter
+        } else {
+          switch (glState[seg]) {
+            case 1: c = s; break;
+            case 2: c = W; break;
+            case 3: c = hsv(glHue[seg], 1, 1); break;
+            default: c = K; break;
+          }
+        }
+        break;
+      }
+      case S_HYPERSPACE: {  // accelerating streaks shoot up, white-out, settle
+        float u = q * q * 7;
+        float v = 0;
+        for (int j = 0; j < 5; j++) {
+          float d = (u + j * 0.2f) - x;
+          d -= floorf(d);
+          v = max(v, d < 0.18f ? sqr(1 - d / 0.18f) : 0);
+        }
+        float bright = smooth(0, 0.3f, q);
+        c = mix(s, W, 0.4f);
+        c = scale(c, v * bright);
+        c = mix(c, W, smooth(0.5f, 0.68f, q) * (1 - smooth(0.7f, 0.95f, q)));
+        if (q > 0.7f) c = mix(c, s, smooth(0.7f, 0.95f, q));
+        break;
+      }
+      case S_STACK: {  // six blocks drop from the top and stack up
+        const int nb = 6;
+        const float sz = 1.0f / nb, dur = 0.11f;
+        for (int b = 0; b < nb; b++) {
+          float t0 = b * dur, lo = b * sz;
+          float tt = (q - t0) / dur;
+          if (tt >= 1) {
+            if (x >= lo && x < lo + sz) c = mix(s, W, clamp01(1 - (tt - 1) * 3) * 0.8f);  // landing flash
+          } else if (tt > 0) {
+            float top = 1 + sz - (1 + sz - (lo + sz)) * tt * tt;  // accelerating fall
+            if (x >= top - sz && x < top) c = s;
+          }
+        }
+        if (q > 0.72f) c = mix(c, W, bump(q, 0.78f, 0.05f) * 0.7f);
+        break;
+      }
+      case S_LASER: {  // a thin beam etches up, down, up; each pass brighter
+        if (q < 0.7f) {
+          float p = q / 0.7f * 3;
+          int pass = min(2, (int)p);
+          float pos = (pass & 1) ? 1 - (p - pass) : (p - pass);
+          bool swept = (pass & 1) ? x > pos : x < pos;
+          c = scale(s, (pass + (swept ? 1 : 0)) / 3.0f);
+          c = mix(c, W, bump(x, pos, 0.025f));
+        } else {
+          c = s;
+        }
+        break;
+      }
+      case S_SHOCKWAVE: {  // rings race from the top centre to the ends
+        float ring = 0;
+        for (int j = 0; j < 3; j++) {
+          float t = q - j * 0.18f;
+          if (t < 0 || t > 0.4f) continue;
+          ring = max(ring, bump(x, 1 - t / 0.4f * 1.1f, 0.06f) * (1 - t / 0.5f));
+        }
+        c = mix(scale(s, smooth(0.3f, 0.85f, q)), W, ring);
         break;
       }
       case S_IGNITE:
@@ -553,7 +821,7 @@ void frame(uint32_t now) {
         phase = PH_RUN;
       } else {
         startupFx(cfg.startup, min(q, 1.0f));
-        mapToPixels(true, false);
+        mapToPixels(startupMirrored(cfg.startup), false);
       }
     }
     if (phase == PH_RUN) {
@@ -579,6 +847,15 @@ void frame(uint32_t now) {
 
   statUs = micros() - t0;
   if (statUs > statMaxUs) statMaxUs = statUs;
+}
+
+void dumpCanvas() {
+  Serial.printf("ph=%.4f k=%u cpl=%.2f sin01(0.25)=%.3f sin01(0.1)=%.3f\n", ph, cfg.intensity, cellsPerLed,
+                sin01(0.25f), sin01(0.1f));
+  for (int i = 0; i < CW; i++) Serial.printf("%02x%02x%02x ", cv[i].r, cv[i].g, cv[i].b);
+  Serial.println();
+  for (int i = 0; i < cfg.nOuter; i++) Serial.printf("%u,%u,%u,%u ", taps[i][0], taps[i][1], taps[i][2], taps[i][3]);
+  Serial.println();
 }
 
 void stats(uint32_t& lastUsOut, uint32_t& maxUsOut, bool& dma) {

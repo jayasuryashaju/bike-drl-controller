@@ -1,6 +1,6 @@
 {
-  "version": "1.1.0",
+  "version": "1.2.0",
   "file": "drl-firmware.bin",
-  "size": 573424,
-  "sha256": "a3c9e9d430360180926337b15b4e95328ee08d102b440a326f16ae256caa615b"
+  "size": 582128,
+  "sha256": "0f10e7d29a51d31956cc26cf62a56fbd1de64732eaf23a1df0f865967ee8169f"
 }

@@ -271,19 +271,26 @@ const MODES=[
  ['Wipe','Colour 1 and 2 take turns','linear-gradient(90deg,var(--a) 50%,var(--b) 50%)'],['Comet','Colour 1 head on colour 2 glow','linear-gradient(90deg,#000,var(--a))'],
  ['Scanner','Bouncing eye, size = width','linear-gradient(90deg,#000 30%,var(--a) 50%,#000 70%)'],['Chase','Colour 1 stripes on colour 2','repeating-linear-gradient(90deg,var(--a) 0 8px,var(--b) 8px 16px)'],
  ['Twinkle','Colour 1 sparks on colour 2','radial-gradient(circle,var(--a) 2px,transparent 3px) 0 0/12px 6px,#123'],['Fire','Flames rise from the bottom','linear-gradient(90deg,#300,#f20,#fa0,#ffd)'],
- ['Wave','Colour 1 waves','repeating-linear-gradient(90deg,#000,var(--a) 12px,#000 24px)'],['Dual wave','Waves between colour 1 and 2','repeating-linear-gradient(90deg,var(--a),var(--b) 12px,var(--a) 24px)']];
-const STARTS=[['None','Fade straight in'],['Rise','Fills bottom-up, flash'],['Descend','Fills top-down, flash'],['Comet fill','Two comets, then fill'],['Rainbow fill','Rainbow sweep to colour'],['Scanner','Bouncing eye, then open'],['Heartbeat','Two beats, then on'],['Sparkle','Pixels light at random'],['Sequential','Stepped fill, twice'],['Ignite','Neon-tube flicker on']];
+ ['Wave','Colour 1 waves','repeating-linear-gradient(90deg,#000,var(--a) 12px,#000 24px)'],['Dual wave','Waves between colour 1 and 2','repeating-linear-gradient(90deg,var(--a),var(--b) 12px,var(--a) 24px)'],
+ ['Pulse','Pulses run upward, size = gap','repeating-linear-gradient(90deg,#000 0 14px,var(--a) 18px,#000 22px)'],['Meteor','Rising meteors, crackling trail','linear-gradient(90deg,#000,var(--a) 85%,#fff)'],
+ ['Aurora','Colours 1-2-3 drifting','linear-gradient(90deg,var(--a),var(--b),var(--c),var(--b))'],['Plasma','Shifting rainbow clouds','linear-gradient(90deg,#f0a,#80f,#0cf,#0f8,#fd0)'],
+ ['Heartbeat','Colour 1 lub-dub loop','linear-gradient(90deg,#000 20%,var(--a) 30%,#000 40%,var(--a) 55%,#000 62%)'],['Bounce','Colour 1 & 2 balls bounce','radial-gradient(circle at 30% 50%,var(--a) 3px,transparent 4px),radial-gradient(circle at 70% 50%,var(--b) 3px,transparent 4px),#000'],
+ ['Glitter','Colour 1 with white glints','radial-gradient(circle,#fff 1.5px,transparent 2.5px) 0 0/14px 6px,var(--a)'],['Candle','Soft flicker, size = depth','linear-gradient(90deg,var(--a),color-mix(in srgb,var(--a) 60%,#000),var(--a))'],
+ ['Stacker','Colour 2 blocks stack in colour 1','linear-gradient(90deg,var(--a) 55%,#000 55% 70%,var(--b) 70% 82%,#000 82%)'],['Colour flow','Colours 1-2-3 flowing','linear-gradient(90deg,var(--a),var(--b),var(--c),var(--a))']];
+const STARTS=[['None','Fade straight in'],['Rise','Fills bottom-up, flash'],['Descend','Fills top-down, flash'],['Comet fill','Two comets, then fill'],['Rainbow fill','Rainbow sweep to colour'],['Scanner','Bouncing eye, then open'],['Heartbeat','Two beats, then on'],['Sparkle','Pixels light at random'],['Sequential','Stepped fill, twice'],['Ignite','Neon-tube flicker on'],
+ ['Power charge','Three surges, then flash'],['Converge','Ends and top meet halfway'],['Deep breath','Two slow breaths, then on'],['Sweep','Left to right across, glint back'],['Glitch','Digital noise locks in'],['Hyperspace','Streaks accelerate, white-out'],['Stack','Six blocks drop and stack'],['Laser','Beam etches up, down, up'],['Shockwave','Rings burst from the top']];
 const PRESETS=[
  ['DRL white',{mode:0,c1:'#ffffff'}],['Ice blue',{mode:0,c1:'#8fdcff'}],['Amber',{mode:0,c1:'#ff9a1f'}],
  ['Blue breathe',{mode:2,c1:'#1f6bff',speed:60}],['Rainbow flow',{mode:5,mirror:1,speed:90,int:110}],
- ['Ember',{mode:11,speed:120,int:150}],['Starlight',{mode:10,c1:'#ffffff',c2:'#0a3cff',int:110}],['Red scanner',{mode:8,c1:'#ff0000',c2:'#000000',speed:120,int:70}]];
+ ['Ember',{mode:11,speed:120,int:150}],['Starlight',{mode:10,c1:'#ffffff',c2:'#0a3cff',int:110}],['Red scanner',{mode:8,c1:'#ff0000',c2:'#000000',speed:120,int:70}],
+ ['Northern lights',{mode:16,c1:'#00ff8c',c2:'#1f6bff',c3:'#a03cff',speed:70,int:90},16],['Diamond',{mode:20,c1:'#ffffff',speed:120,int:90},20],['Candlelight',{mode:21,c1:'#ff8a1f',speed:90,int:110},21]];
 const SW=['#ffffff','#fff1d6','#8fdcff','#00c8ff','#1f6bff','#7a3cff','#ff2fa0','#ff0000','#ff5a00','#ff9a1f','#ffd400','#00ff6a','#000000'];
 const PINS=[0,1,2,3,4,5,6,7,8,10,20,21];
 const TABS=[['effect','Effect'],['colours','Colours'],['startup','Startup'],['setup','Setup'],['update','Update']];
 
 let S={mode:0,startup:1,bri:200,speed:110,int:128,ss:128,c1:'#ffffff',c2:'#00a0ff',c3:'#ff2a00',sc:'#ffffff',mirror:true,rev:false,gc:true,maxmA:2500,no:35,ni:30,po:4,pi:4,of:true,ro:false,ri:false,co:0,name:'DRL-Headlight',v:''};
 let dev=null,ch={},connected=false,authed=false,slot='c1',latest=null,latestBin=null,otaBusy=false,otaCancel=false,otaFail=null,reconnecting=false;
-let frame=null;
+let frame=null,presetsFor=-1;
 
 // ---------- toast ----------
 let tt;function toast(m){const t=$('toast');t.textContent=m;t.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('show'),2600)}
@@ -393,16 +400,19 @@ function opt(label,sub,sw,on,click){const b=document.createElement('button');b.c
 function buildStatic(){
   $('tabs').innerHTML=TABS.map(([id,l],i)=>`<button role="tab" data-t="${id}" aria-selected="${i===0}">${l}</button>`).join('');
   $('tabs').onclick=e=>{const t=e.target.dataset.t;if(!t)return;for(const b of $('tabs').children)b.setAttribute('aria-selected',b.dataset.t===t);for(const [id] of TABS)$('tab-'+id).hidden=id!==t};
-  $('presets').innerHTML='';PRESETS.forEach(([n,o])=>{const b=document.createElement('button');b.className='btn';b.textContent=n;b.onclick=()=>{if(!authed)return toast('Connect first');setMany(o)};$('presets').appendChild(b)});
   $('swatches').innerHTML=SW.map(c=>`<button type="button" style="background:${c}" data-c="${c}" aria-label="Colour ${c}"></button>`).join('');
   $('swatches').onclick=e=>{const c=e.target.dataset.c;if(c)set(slot,c)};
   for(const id of ['po','pi'])$(id).innerHTML=PINS.map(p=>`<option value="${p}">GPIO ${p}${p===8?' (on-board LED)':''}</option>`).join('');
 }
 function syncUI(){
   const st=document.documentElement.style;st.setProperty('--a',S.c1);st.setProperty('--b',S.c2);st.setProperty('--c',S.c3);
-  const m=$('modes');m.innerHTML='';MODES.forEach(([n,h,sw],i)=>m.appendChild(opt(n,h,sw,S.mode===i,()=>set('mode',i))));
+  // only offer what the connected firmware has (older boards report fewer)
+  const nm=Math.min(MODES.length,S.nm||MODES.length),ns=Math.min(STARTS.length,S.ns||STARTS.length);
+  if(presetsFor!==nm){presetsFor=nm;$('presets').innerHTML='';
+    PRESETS.filter(p=>(p[2]||0)<nm).forEach(([n,o])=>{const b=document.createElement('button');b.className='btn';b.textContent=n;b.onclick=()=>{if(!authed)return toast('Connect first');setMany(o)};$('presets').appendChild(b)})}
+  const m=$('modes');m.innerHTML='';MODES.slice(0,nm).forEach(([n,h,sw],i)=>m.appendChild(opt(n,h,sw,S.mode===i,()=>set('mode',i))));
   $('modeHint').textContent=(MODES[S.mode]||MODES[0])[0]+': '+(MODES[S.mode]||MODES[0])[1];
-  const s=$('startups');s.innerHTML='';STARTS.forEach(([n,h],i)=>s.appendChild(opt(n,h,null,S.startup===i,()=>set('startup',i))));
+  const s=$('startups');s.innerHTML='';STARTS.slice(0,ns).forEach(([n,h],i)=>s.appendChild(opt(n,h,null,S.startup===i,()=>set('startup',i))));
   $('slots').innerHTML='';
   [['c1','Colour 1','Main colour'],['c2','Colour 2','Second / background'],['c3','Colour 3','Used by colour cycle']].forEach(([k,n,h])=>{
     const d=document.createElement('div');d.className='cslot';d.setAttribute('aria-current',slot===k);

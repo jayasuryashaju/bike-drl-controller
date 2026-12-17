@@ -181,6 +181,7 @@ void loop() {
   // Serial debug: '?' = status line, 'k' = disconnect the connected phone/PC
   while (Serial.available()) {
     int ch = Serial.read();
+    if (ch == 'c') render::dumpCanvas();
     if (ch == 'k') {
       blelink::kick();
       Serial.println("[drl] disconnected central");

@@ -28,7 +28,10 @@ If the strips are on two separate data pins, set the inner pin under **Setup**. 
 1. Open **https://jayasuryashaju.github.io/bike-drl-controller/** in **Chrome** (Android, Windows, macOS) or **Edge**. On iPhone, use the **Bluefy** browser. On Android, use Chrome's menu → *Add to Home screen* to get an app icon.
    - Offline on the laptop instead: `python -m http.server 8765 --directory ui`, then open http://localhost:8765. Web Bluetooth only runs on HTTPS or localhost, not from a plain file.
 2. Tap **Connect** and pick **DRL-Headlight**. The default PIN is **1234**; change it under **Setup**.
-3. **Effect** tab: 14 running effects with speed and size. **Colours**: 3 colour slots. **Startup**: 10 power-on sequences, with their colour and speed. **Quick looks**: one-tap presets.
+3. **Effect** tab: 24 running effects with speed and size. **Colours**: 3 colour slots. **Startup**: 19 power-on sequences, with their colour and speed. **Quick looks**: one-tap presets.
+   - Effects: Solid, Gradient, Breathe, Colour cycle, Hue cycle, Rainbow, Wipe, Comet, Scanner, Chase, Twinkle, Fire, Wave, Dual wave, Pulse, Meteor, Aurora, Plasma, Heartbeat, Bounce, Glitter, Candle, Stacker, Colour flow.
+   - Startups: None, Rise, Descend, Comet fill, Rainbow fill, Scanner, Heartbeat, Sparkle, Sequential, Ignite, Power charge, Converge, Deep breath, Sweep, Glitch, Hyperspace, Stack, Laser, Shockwave.
+   - The page only lists what the connected firmware supports, so an older controller never shows options it can't play.
 
 Settings save to the ESP32 automatically, 2 s after your last change. The power-on sequence plays every time the board powers up, then fades into the running effect.
 
@@ -44,7 +47,7 @@ Settings save to the ESP32 automatically, 2 s after your last change. The power-
 ```
 pio run                      # build (also refreshes ui/firmware/)
 pio run -t upload            # flash over USB
-pio device monitor           # serial: ? = status line, k = disconnect the connected phone/PC
+pio device monitor           # serial: ? = status, k = disconnect phone/PC, c = dump effect canvas
 pio run -e esp32c3_test -t upload   # bench build with a random BLE address (bypasses a PC's GATT cache)
 ```
 
